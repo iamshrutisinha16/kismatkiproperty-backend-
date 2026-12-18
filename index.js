@@ -20,6 +20,7 @@ app.use(
     origin: [
       "http://localhost:3000",
       "https://kismatikproperty-eta.vercel.app",
+      "https://kismatkiproperty.com",
       "https://www.kismatkiproperty.com",
     ],
     methods: ["GET", "POST", "PUT", "DELETE"],
@@ -54,8 +55,10 @@ const leadRoutes = require("./routes/leadRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes"); 
 const propertiesRoutes = require("./routes/propertiesRoutes");
 const chatRoutes = require("./routes/chatRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 
 app.use("/api/users", userRoutes);
+app.use("/api/admin", adminRoutes);
 app.use("/api", classifiedRoutes);
 app.use("/api", propertiesRoutes);
 app.use("/api/leads", leadRoutes);

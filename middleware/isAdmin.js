@@ -1,24 +1,34 @@
-const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const AdminSession = require("../models/AdminSession");
 
-const isAdmin = (req, res, next) => {
+const isAdmin = async (req, res, next) => {
+  const authorization = req.header("Authorization") || "";
+  const token = authorization.startsWith("Bearer ")
+    ? authorization.slice(7)
+    : "";
+
+  if (!token || token.length > 128) {
+    return res.status(401).json({ message: "No valid admin session" });
+  }
+
   try {
-    const token = req.header("Authorization")?.replace("Bearer ", "");
-    if (!token) {
-      return res.status(401).json({ message: "No token, authorization denied" });
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const session = await AdminSession.findOne({
+      tokenHash,
+      adminId: "admin",
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!session) {
+      return res.status(401).json({ message: "Invalid or expired admin session" });
     }
 
-    // Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Check role
-    if (decoded.role !== "admin") {
-      return res.status(403).json({ message: "Access denied. Admins only." });
-    }
-
-    req.user = decoded; // add user info to req
-    next();
+    req.adminTokenHash = tokenHash;
+    req.user = { role: "admin", sub: "admin" };
+    return next();
   } catch (err) {
-    res.status(401).json({ message: "Invalid token" });
+    console.error("Admin session verification error:", err);
+    return res.status(500).json({ message: "Unable to verify admin session" });
   }
 };
 

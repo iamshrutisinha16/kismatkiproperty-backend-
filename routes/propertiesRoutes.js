@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const Properties = require("../models/Properties");
 const upload = require("../config/multer");
+const isAdmin = require("../middleware/isAdmin");
 
 // =======================
 // GET ALL PROPERTIES
@@ -19,7 +20,7 @@ router.get("/properties", async (req, res) => {
 // =======================
 // ADD PROPERTY (CLOUD IMAGE)
 // =======================
-router.post("/properties", upload.single("image"), async (req, res) => {
+router.post("/properties", isAdmin, upload.single("image"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: "Image is required" });
@@ -53,7 +54,7 @@ router.post("/properties", upload.single("image"), async (req, res) => {
 // =======================
 // DELETE PROPERTY
 // =======================
-router.delete("/properties/:id", async (req, res) => {
+router.delete("/properties/:id", isAdmin, async (req, res) => {
   try {
     await Properties.findByIdAndDelete(req.params.id);
 
@@ -71,7 +72,7 @@ router.delete("/properties/:id", async (req, res) => {
 // =======================
 // UPDATE PROPERTY
 // =======================
-router.put("/properties/:id", async (req, res) => {
+router.put("/properties/:id", isAdmin, async (req, res) => {
   try {
     const updated = await Properties.findByIdAndUpdate(
       req.params.id,

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Lead = require("../models/Lead");
+const isAdmin = require("../middleware/isAdmin");
 
 // Save new lead
 router.post("/leads", async (req, res) => {
@@ -22,7 +23,7 @@ router.post("/leads", async (req, res) => {
 });
 
 // Get all leads (optional)
-router.get("/leads", async (req, res) => {
+router.get("/leads", isAdmin, async (req, res) => {
   try {
     const leads = await Lead.find().sort({ createdAt: -1 });
     res.status(200).json(leads);

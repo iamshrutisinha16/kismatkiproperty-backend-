@@ -1,15 +1,13 @@
 const express = require("express");
 const nodemailer = require("nodemailer");
+const isUser = require("../middleware/isUser");
 
 const router = express.Router();
 
 // ✅ Route path "/" because mounted as /api/inquiry
-router.post("/", async (req, res) => {
-  // Debug: check if req.body is coming
-  console.log("Incoming request body:", req.body);
-
-  // Safely destructure with fallback to empty object
-  const { name, phone, email, message } = req.body || {};
+router.post("/", isUser, async (req, res) => {
+  const { name, phone, message } = req.body || {};
+  const email = req.user.email;
 
   if (!name || !phone || !email || !message) {
     return res.status(400).json({ error: "All fields are required" });

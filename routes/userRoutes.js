@@ -1,12 +1,64 @@
-const express = require('express');
-const router = express.Router();
-const User = require('../models/user'); // passport-local-mongoose
-const nodemailer = require('nodemailer');
-require('dotenv').config();
+const crypto = require("crypto");
+const express = require("express");
+const nodemailer = require("nodemailer");
+const User = require("../models/user");
+const UserSession = require("../models/UserSession");
+const isUser = require("../middleware/isUser");
 
-// ✅ Email sender function
+const router = express.Router();
+
+async function createUserSession(user) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000);
+
+  await UserSession.create({
+    userId: user._id,
+    tokenHash,
+    expiresAt,
+  });
+
+  return {
+    token,
+    expiresAt,
+    user: {
+      id: user._id.toString(),
+      username: user.username,
+      email: user.email,
+    },
+  };
+}
+
+function registerUser(user, password) {
+  return new Promise((resolve, reject) => {
+    User.register(user, password, (error, registeredUser) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve(registeredUser);
+      }
+    });
+  });
+}
+
+function authenticateUser(email, password) {
+  return new Promise((resolve, reject) => {
+    User.authenticate()(email, password, (error, user) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve(user || null);
+      }
+    });
+  });
+}
+
 async function sendSignupEmail(user) {
-  let transporter = nodemailer.createTransport({
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS || !process.env.EMAIL_RECEIVER) {
+    return;
+  }
+
+  const transporter = nodemailer.createTransport({
     service: "gmail",
     auth: {
       user: process.env.EMAIL_USER,
@@ -14,51 +66,100 @@ async function sendSignupEmail(user) {
     },
   });
 
-  let mailOptions = {
+  await transporter.sendMail({
     from: `"Kismat Ki Property" <${process.env.EMAIL_USER}>`,
-    to: process.env.EMAIL_RECEIVER, // Sir ka email
-    subject: "🚀 New User Signup",
+    to: process.env.EMAIL_RECEIVER,
+    subject: "New User Signup",
     text: `A new user has registered:\n\nUsername: ${user.username}\nEmail: ${user.email}`,
-  };
-
-  await transporter.sendMail(mailOptions);
+  });
 }
 
-// ✅ Signup route with email notification only
-router.post('/signup', async (req, res) => {
-  const { username, email, password } = req.body;
+router.post("/signup", async (req, res) => {
+  const { username, email, password } = req.body || {};
+  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  const normalizedUsername = typeof username === "string" ? username.trim() : "";
 
-  if (!username || !email || !password) {
-    return res.status(400).json({ message: 'All fields are required' });
+  if (
+    normalizedUsername.length < 2 ||
+    normalizedUsername.length > 60 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
+    typeof password !== "string" ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({
+      message: "Enter a valid name and email; password must be 8–128 characters.",
+    });
   }
 
   try {
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
-      return res.status(409).json({ message: 'User already exists' });
+      return res.status(409).json({ message: "An account with this email already exists." });
     }
 
-    const newUser = new User({ username, email });
+    const user = await registerUser(
+      new User({ username: normalizedUsername, email: normalizedEmail }),
+      password
+    );
+    const session = await createUserSession(user);
 
-    User.register(newUser, password, async (err, user) => {
-      if (err) {
-        console.error('Register error:', err);
-        return res.status(500).json({ message: 'Signup failed' });
-      }
+    try {
+      await sendSignupEmail(user);
+    } catch (emailError) {
+      console.error("Signup notification email failed:", emailError);
+    }
 
-      try {
-        //  Email Notification
-        await sendSignupEmail(user);
-        console.log("Signup email sent successfully!");
-      } catch (notifyErr) {
-        console.error("Email notification error:", notifyErr);
-      }
-
-      res.status(201).json({ message: 'User registered successfully & email notification sent!' });
+    return res.status(201).json({
+      message: "Account created successfully.",
+      ...session,
     });
-  } catch (err) {
-    console.error('Signup exception:', err);
-    res.status(500).json({ message: 'Server error during signup' });
+  } catch (error) {
+    if (error.code === 11000 || error.name === "UserExistsError") {
+      return res.status(409).json({ message: "An account with this email already exists." });
+    }
+    console.error("Signup error:", error);
+    return res.status(500).json({ message: "Unable to create the account." });
+  }
+});
+
+router.post("/login", async (req, res) => {
+  const { email, password } = req.body || {};
+  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+
+  if (
+    !normalizedEmail ||
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({ message: "Enter your email and password." });
+  }
+
+  try {
+    const user = await authenticateUser(normalizedEmail, password);
+    if (!user) {
+      return res.status(401).json({ message: "Email or password is incorrect." });
+    }
+
+    return res.json(await createUserSession(user));
+  } catch (error) {
+    console.error("User login error:", error);
+    return res.status(500).json({ message: "Unable to sign in right now." });
+  }
+});
+
+router.get("/me", isUser, (req, res) => {
+  res.json({ user: req.user });
+});
+
+router.post("/logout", isUser, async (req, res) => {
+  try {
+    await UserSession.deleteOne({ tokenHash: req.userSessionTokenHash });
+    return res.json({ message: "Signed out." });
+  } catch (error) {
+    console.error("User logout error:", error);
+    return res.status(500).json({ message: "Unable to sign out right now." });
   }
 });
 
